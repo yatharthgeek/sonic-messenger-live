@@ -414,6 +414,56 @@
 
   #sendBtn:disabled { opacity: 0.45; cursor: not-allowed; }
 
+  .bubble-img {
+    display: block;
+    max-width: 240px;
+    max-height: 280px;
+    width: auto;
+    height: auto;
+    border-radius: 12px;
+    margin-top: 2px;
+    cursor: pointer;
+    border: 1px solid rgba(255,255,255,0.08);
+    background: #0D1117;
+  }
+
+  #attachBtn {
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    border: 1px solid var(--border);
+    background: var(--bg-elevated);
+    color: var(--text);
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  #attachBtn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+  #lightbox {
+    position: fixed;
+    inset: 0;
+    background: rgba(5, 8, 14, 0.94);
+    z-index: 200;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+  }
+  #lightbox img {
+    max-width: 100%;
+    max-height: 80vh;
+    border-radius: 12px;
+    object-fit: contain;
+  }
+  .lightbox-bar {
+    display: flex;
+    gap: 10px;
+    margin-top: 14px;
+  }
+
   .toast {
     position: fixed;
     left: 50%;
@@ -488,7 +538,8 @@
         </div>
       </div>
       <div class="topbar-actions">
-        <button id="copyCodeBtn" class="btn btn-secondary btn-sm" type="button">Copy Code</button>
+        <button id="muteBtn" class="btn btn-secondary btn-sm" type="button" title="Toggle alerts">Alerts</button>
+        <button id="copyCodeBtn" class="btn btn-secondary btn-sm" type="button">Copy</button>
         <button id="shareBtn" class="btn btn-primary btn-sm" type="button">Invite</button>
       </div>
     </header>
@@ -496,6 +547,14 @@
     <div id="messages" role="log" aria-live="polite"></div>
 
     <div class="composer">
+      <input id="imageInput" type="file" accept="image/*" class="hidden" />
+      <button id="attachBtn" type="button" title="Send image" aria-label="Send image" disabled>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="3" width="18" height="18" rx="3" ry="3"></rect>
+          <circle cx="8.5" cy="8.5" r="1.5"></circle>
+          <polyline points="21 15 16 10 5 21"></polyline>
+        </svg>
+      </button>
       <textarea id="msgInput" rows="1" placeholder="Message..." enterkeyhint="send"></textarea>
       <button id="sendBtn" type="button" aria-label="Send message" disabled>
         <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
@@ -504,6 +563,14 @@
       </button>
     </div>
   </section>
+
+  <div id="lightbox" class="hidden" role="dialog" aria-label="Image preview">
+    <img id="lightboxImg" alt="Full image preview" />
+    <div class="lightbox-bar">
+      <a id="lightboxDownload" class="btn btn-primary btn-sm" download="sonic-image.jpg" style="text-decoration:none;">Download</a>
+      <button id="lightboxClose" class="btn btn-secondary btn-sm" type="button">Close</button>
+    </div>
+  </div>
 
   <div id="toast" class="toast"></div>
 
@@ -537,10 +604,17 @@
     const roomTitle = document.getElementById("roomTitle");
     const statusDot = document.getElementById("statusDot");
     const statusText = document.getElementById("statusText");
+    const muteBtn = document.getElementById("muteBtn");
     const copyCodeBtn = document.getElementById("copyCodeBtn");
     const shareBtn = document.getElementById("shareBtn");
     const messagesEl = document.getElementById("messages");
     const msgInput = document.getElementById("msgInput");
+    const attachBtn = document.getElementById("attachBtn");
+    const imageInput = document.getElementById("imageInput");
+    const lightbox = document.getElementById("lightbox");
+    const lightboxImg = document.getElementById("lightboxImg");
+    const lightboxDownload = document.getElementById("lightboxDownload");
+    const lightboxClose = document.getElementById("lightboxClose");
     const sendBtn = document.getElementById("sendBtn");
     const toastEl = document.getElementById("toast");
 
@@ -553,6 +627,9 @@
     let hostConn = null;             // Used by clients
     const clients = new Map();       // peerId -> { conn, name } (used by host)
     let toastTimer = null;
+    let alertsEnabled = localStorage.getItem("sonic_alerts") !== "0";
+    function updateMuteBtn() { muteBtn.textContent = alertsEnabled ? "Alerts" : "Muted"; muteBtn.style.opacity = alertsEnabled ? "1" : "0.6"; }
+    updateMuteBtn();
 
     // Pre-fill saved username & URL parameters
     const params = new URLSearchParams(window.location.search);
@@ -598,6 +675,7 @@
       statusText.textContent = text;
       connected = (state === "online");
       sendBtn.disabled = !connected;
+      attachBtn.disabled = !connected;
     }
 
     function addSystemMessage(text) {
@@ -640,6 +718,90 @@
       row.appendChild(bubble);
       messagesEl.appendChild(row);
       messagesEl.scrollTop = messagesEl.scrollHeight;
+
+      if (!isOut && alertsEnabled) {
+        if (window.AndroidBridge && window.AndroidBridge.notifyMessage) {
+          try { window.AndroidBridge.notifyMessage(sender, body); } catch (e) {}
+        }
+      }
+    }
+
+    function addImageMessage(sender, dataUrl, ts) {
+      const isOut = sender === myName;
+      const row = document.createElement("div");
+      row.className = "msg-row " + (isOut ? "out" : "in");
+
+      const bubble = document.createElement("div");
+      bubble.className = "bubble " + (isOut ? "out" : "in");
+
+      if (!isOut) {
+        const s = document.createElement("div");
+        s.className = "bubble-sender";
+        s.style.color = colorForSender(sender);
+        s.textContent = sender;
+        bubble.appendChild(s);
+      }
+
+      const img = document.createElement("img");
+      img.className = "bubble-img";
+      img.src = dataUrl;
+      img.alt = "Image from " + sender;
+      img.addEventListener("click", () => {
+        lightboxImg.src = dataUrl;
+        lightboxDownload.href = dataUrl;
+        lightbox.classList.remove("hidden");
+      });
+      bubble.appendChild(img);
+
+      const t = document.createElement("div");
+      t.className = "bubble-time";
+      t.textContent = formatTime(ts);
+      bubble.appendChild(t);
+
+      row.appendChild(bubble);
+      messagesEl.appendChild(row);
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+
+      if (!isOut && alertsEnabled) {
+        if (window.AndroidBridge && window.AndroidBridge.notifyMessage) {
+          try { window.AndroidBridge.notifyMessage(sender, "Sent a photo"); } catch (e) {}
+        }
+      }
+    }
+
+    function compressImageToDataUrl(file, maxDim, quality, callback) {
+      const reader = new FileReader();
+      reader.onerror = () => showToast("Failed to read image");
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => showToast("Invalid image file");
+        img.onload = () => {
+          let w = img.naturalWidth || img.width;
+          let h = img.naturalHeight || img.height;
+          if (w > maxDim || h > maxDim) {
+            if (w >= h) {
+              h = Math.round((h * maxDim) / w);
+              w = maxDim;
+            } else {
+              w = Math.round((w * maxDim) / h);
+              h = maxDim;
+            }
+          }
+          const canvas = document.createElement("canvas");
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(img, 0, 0, w, h);
+          let dataUrl = canvas.toDataURL("image/jpeg", quality);
+          // If still very large for DataChannel, re-compress at lower quality
+          if (dataUrl.length > 260000 && quality > 0.5) {
+            dataUrl = canvas.toDataURL("image/jpeg", 0.52);
+          }
+          callback(dataUrl);
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
     }
 
     function getInviteUrl() {
@@ -719,6 +881,7 @@
     function cleanupAndReturn() {
       connected = false;
       sendBtn.disabled = true;
+      attachBtn.disabled = true;
       if (hostConn) {
         try { hostConn.close(); } catch (e) {}
         hostConn = null;
@@ -797,6 +960,10 @@
             if (!text) return;
             const packet = { type: "chat", user: peerName, text, ts: Date.now() };
             addChatMessage(packet.user, packet.text, packet.ts);
+            hostBroadcast(packet);
+          } else if (data.type === "image" && typeof data.data === "string" && data.data.startsWith("data:image/")) {
+            const packet = { type: "image", user: peerName, data: data.data, ts: Date.now() };
+            addImageMessage(packet.user, packet.data, packet.ts);
             hostBroadcast(packet);
           }
         });
@@ -878,6 +1045,8 @@
             addSystemMessage(String(data.text || ""));
           } else if (data.type === "chat") {
             addChatMessage(String(data.user || "User"), String(data.text || ""), data.ts);
+          } else if (data.type === "image" && typeof data.data === "string" && data.data.startsWith("data:image/")) {
+            addImageMessage(String(data.user || "User"), data.data, data.ts);
           }
         });
 
@@ -925,9 +1094,36 @@
     hostBtn.addEventListener("click", startHost);
     joinBtn.addEventListener("click", startClient);
     backBtn.addEventListener("click", cleanupAndReturn);
+    muteBtn.addEventListener("click", () => { alertsEnabled = !alertsEnabled; localStorage.setItem("sonic_alerts", alertsEnabled ? "1" : "0"); updateMuteBtn(); showToast(alertsEnabled ? "Message alerts ON" : "Message alerts muted"); });
     copyCodeBtn.addEventListener("click", () => copyText(roomCode, roomCode));
     shareBtn.addEventListener("click", shareInvite);
     sendBtn.addEventListener("click", sendMessage);
+    attachBtn.addEventListener("click", () => { if (connected) imageInput.click(); });
+    imageInput.addEventListener("change", () => {
+      const file = imageInput.files && imageInput.files[0];
+      imageInput.value = "";
+      if (!file || !connected) return;
+      if (!file.type || !file.type.startsWith("image/")) {
+        showToast("Please select an image file");
+        return;
+      }
+      showToast("Compressing image...");
+      compressImageToDataUrl(file, 1024, 0.78, (dataUrl) => {
+        const packet = { type: "image", user: myName, data: dataUrl, ts: Date.now() };
+        if (isHost) {
+          addImageMessage(packet.user, packet.data, packet.ts);
+          hostBroadcast(packet);
+        } else if (hostConn && hostConn.open) {
+          try {
+            hostConn.send(packet);
+          } catch (e) {
+            addSystemMessage("Failed to send image.");
+          }
+        }
+      });
+    });
+    lightboxClose.addEventListener("click", () => lightbox.classList.add("hidden"));
+    lightbox.addEventListener("click", (e) => { if (e.target === lightbox) lightbox.classList.add("hidden"); });
 
     msgInput.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.shiftKey) {
